@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from enum import Enum
+
 from ..code_review import ReviewResult
 from ..code_review.review import OutputDecision
 
@@ -11,20 +13,24 @@ MAX_BODY_CHARS = 60_000
 DOCS_URL = "https://peace-orefejo.github.io/attest/github-action/"
 
 
-def inline_comments(result: ReviewResult) -> list[dict[str, object]]:
-    """Each kept issue on a line, as a GitHub review comment on that line of the new file.
+class Failure(Enum):
+    """Only these fixed messages may reach a log or a public failure comment."""
 
-    A one-line fix becomes a suggestion block, which people can apply with one click.
-    """
-    comments: list[dict[str, object]] = []
-    for decision in _inline(result):
-        body = _one_line(decision.text)
-        if decision.suggestion is not None:
-            body += f"\n\n```suggestion\n{decision.suggestion}\n```"
-        comments.append(
-            {"path": decision.paths[0], "line": decision.line, "side": "RIGHT", "body": body}
-        )
-    return comments
+    SETUP = "The Action could not start. Check its inputs and GitHub token."
+    KEY = "There is no model key. Set the `api-key` input from a repository secret."
+    FORK = "The model key is unavailable for this fork. Request a review by comment."
+    RULES = "The configured review rules file is missing from the base branch."
+    GITHUB = "A GitHub request failed. Check the workflow permissions."
+    WRITER = "The model could not finish writing the review. Please try again."
+    REVIEW = "The review could not finish. Check the Action configuration and try again."
+
+
+def inline_comments(result: ReviewResult) -> list[dict[str, object]]:
+    """Only the issue text was graded. Never attach the writer's ungraded replacement."""
+    return [
+        {"path": d.paths[0], "line": d.line, "side": "RIGHT", "body": _one_line(d.text)}
+        for d in _inline(result)
+    ]
 
 
 def review_body(
@@ -32,7 +38,7 @@ def review_body(
     *,
     head_sha: str,
     undiffed: list[str],
-    rules: str | None,
+    rules: bool,
     inline: bool = True,
 ) -> str:
     """The review: the overview, kept issues, per-file summaries, and anything to check by hand.
@@ -71,17 +77,16 @@ def review_body(
     return _fit("\n".join(lines))
 
 
-def failure_body(why: str) -> str:
-    """A short note for a person who asked for a review that couldn't be written."""
+def failure_body(reason: Failure) -> str:
+    """Summarize failures without publishing provider, repository or runner details."""
     return "\n".join(
         [
             MARKER,
             "### attest review",
             "",
-            f"attest couldn't review this pull request: {_one_line(why)}",
+            reason.value,
             "",
-            f"<sub>Nothing was checked. The workflow log has details. "
-            f"[About attest reviews]({DOCS_URL})</sub>",
+            f"<sub>[About attest reviews]({DOCS_URL})</sub>",
         ]
     )
 
@@ -120,10 +125,10 @@ def _notes(result: ReviewResult, undiffed: list[str]) -> list[str]:
     return notes
 
 
-def _footer(total: int, dropped: int, head_sha: str, rules: str | None) -> str:
+def _footer(total: int, dropped: int, head_sha: str, rules: bool) -> str:
     checked = f"attest wrote {total} comment(s) and checked each against the diff"
     held = f"; {dropped} didn't hold up and weren't posted." if dropped else "; all held up."
-    used = f" Rules: `{rules}`." if rules else ""
+    used = " Used base branch review rules." if rules else ""
     return (
         f"<sub>{checked}{held}{used} Reviewed at {head_sha[:7]}. "
         f"[About attest reviews]({DOCS_URL})</sub>"

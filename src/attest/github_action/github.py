@@ -27,6 +27,7 @@ class GitHubError(RuntimeError):
 
 class PullFile(BaseModel):
     path: str
+    previous_path: str | None = None
     patch: str | None = None
     """None when GitHub sends no diff: a binary file, or one too large to show."""
 
@@ -92,7 +93,11 @@ class GitHub:
         if not pr:
             raise GitHubError(404, f"pull request #{number} not found in {repo}")
         files = [
-            PullFile(path=text(item, "filename"), patch=optional_text(item, "patch"))
+            PullFile(
+                path=text(item, "filename"),
+                previous_path=optional_text(item, "previous_filename"),
+                patch=optional_text(item, "patch"),
+            )
             for item in self._pages(f"/repos/{repo}/pulls/{number}/files", MAX_FILES)
         ]
         commits = [

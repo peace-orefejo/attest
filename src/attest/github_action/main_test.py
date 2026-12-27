@@ -1,11 +1,12 @@
 """A whole run of the Action against a fake GitHub, with attest's review faked — all offline."""
 
+import importlib
 import json
 
 import pytest
 
-from attest import Attest, CheckResult
-from attest.code_review import ReviewResult
+from attest import Attest, CheckResult, Finding, Report, Severity
+from attest.code_review import ReviewOutput, ReviewResult
 from attest.code_review.review import OutputDecision
 from attest.github_action import main as action_main
 from attest.github_action.comment import MARKER, review_body
@@ -63,7 +64,7 @@ def _decision(index, output_type, text, keep, paths=("cart.py",)):
         output_type=output_type,
         text=text,
         keep=keep,
-        mode="lenient",
+        mode="strict",
         paths=list(paths),
     )
 
@@ -129,6 +130,7 @@ def test_a_requested_review_posts_only_what_held_up(tmp_path, reviews):
 
     (call,) = reviews
     assert call["outputs"] is None
+    assert call["modes"] == {"issue": "strict"}
     assert call["pr"].diffs == {"cart.py": f"--- a/cart.py\n+++ b/cart.py\n{PATCH}\n"}
     assert call["pr"].title == "Fix total"
     assert call["guidelines"].name == "REVIEW.md"
@@ -192,17 +194,18 @@ def test_a_fork_without_secrets_is_explained(tmp_path, reviews, capsys):
     assert github.comments == []  # nobody asked, so nothing is posted
 
 
-def test_a_named_rules_file_missing_from_the_base_branch_fails(tmp_path, reviews):
+def test_a_named_rules_file_missing_from_the_base_branch_fails(tmp_path, reviews, capsys):
     github = FakeGitHub()
     settings = _settings(
         tmp_path, "pull_request", REQUESTED, guidelines="docs/RULES.md", guidelines_set=True
     )
     assert action_main(settings, github) == 0
     assert reviews == []
-    assert "docs/RULES.md" in github.comments[0][1]
+    assert "rules file is missing" in github.comments[0][1]
+    assert "docs/RULES.md" not in github.comments[0][1] + str(capsys.readouterr())
 
 
-def test_a_review_attest_couldnt_write_is_reported(tmp_path, monkeypatch):
+def test_a_review_attest_couldnt_write_is_reported(tmp_path, monkeypatch, capsys):
     failed = ReviewResult(
         decisions=[],
         injection=CheckResult(check="code_injection", passed=True),
@@ -212,7 +215,8 @@ def test_a_review_attest_couldnt_write_is_reported(tmp_path, monkeypatch):
     github = FakeGitHub()
     assert action_main(_settings(tmp_path, "pull_request", REQUESTED), github) == 0
     assert github.reviews == []
-    assert "cut off" in github.comments[0][1]
+    assert "could not finish writing" in github.comments[0][1]
+    assert failed.writer_failure not in github.comments[0][1] + str(capsys.readouterr())
 
 
 def test_a_pull_request_with_no_diffs_is_skipped(tmp_path, reviews):
@@ -225,7 +229,7 @@ def test_the_body_lists_files_without_a_diff_and_injection():
     flagged = RESULT.model_copy(
         update={"injection": CheckResult(check="code_injection", passed=False)}
     )
-    body = review_body(flagged, head_sha="abcdef123", undiffed=["logo.png"], rules=None)
+    body = review_body(flagged, head_sha="abcdef123", undiffed=["logo.png"], rules=False)
     assert "aimed at AI reviewers" in body
     assert "`logo.png`" in body
     assert "abcdef1" in body
@@ -261,7 +265,7 @@ ON_LINE = ReviewResult(
             output_type="issue",
             text="total now starts at 1.",
             keep=True,
-            mode="lenient",
+            mode="strict",
             paths=["cart.py"],
             line=1,
             suggestion="total = 0",
@@ -273,22 +277,136 @@ ON_LINE = ReviewResult(
 )
 
 
-def test_issues_on_a_line_are_posted_on_it_with_a_suggestion(tmp_path, monkeypatch):
+def test_issues_on_a_line_are_posted_without_unchecked_suggestions(tmp_path, monkeypatch):
     monkeypatch.setattr(Attest, "review", lambda self, pr, outputs, **kw: ON_LINE)
     github = FakeGitHub()
     assert action_main(_settings(tmp_path, "pull_request", REQUESTED), github) == 0
     ((comment,),) = github.line_comments
     assert comment["path"] == "cart.py" and comment["line"] == 1 and comment["side"] == "RIGHT"
-    assert "```suggestion\ntotal = 0\n```" in comment["body"]
+    assert comment["body"] == "total now starts at 1."
     body = github.reviews[0][2]
     assert "Issues (2, 1 posted on their lines)" in body
     assert "no single line" in body and "starts at 1" not in body
 
 
-def test_line_comments_github_refuses_go_in_the_body(tmp_path, monkeypatch):
+def test_line_comments_github_refuses_go_in_the_body(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Attest, "review", lambda self, pr, outputs, **kw: ON_LINE)
     github = FakeGitHub()
     github.refuse_lines = True
     assert action_main(_settings(tmp_path, "pull_request", REQUESTED), github) == 0
     assert github.line_comments == [[]]
     assert "`cart.py`: total now starts at 1." in github.reviews[0][2]
+    assert "total = 0" not in github.reviews[0][2]
+    assert "line must be part of the diff" not in str(capsys.readouterr())
+
+
+def test_action_gates_real_issues_before_rendering(tmp_path, monkeypatch):
+    """Use the actual review pipeline. Only model responses and GitHub are fakes."""
+    supported = "The starting total increased."
+    mixed = "The starting total increased and breaks checkout."
+    unverified = "This change breaks checkout."
+    texts = {
+        supported: ["supported"],
+        mixed: ["supported", "unverifiable"],
+        unverified: ["unverifiable"],
+    }
+    run = importlib.import_module("attest.code_review.review.run")
+
+    def write(*args, **kwargs):
+        return [
+            ReviewOutput(output_type="issue", text=text, line=1, suggestion="total = 9000")
+            for text in texts
+        ]
+
+    def evaluate(self, trajectory, **kwargs):
+        findings = [
+            Finding(
+                severity=Severity.PASS if verdict == "supported" else Severity.WARN,
+                verdict=verdict,
+                subject=f"claim {i}",
+            )
+            for i, verdict in enumerate(texts[trajectory.final_answer])
+        ]
+        return Report(results=[CheckResult(check="faithfulness", passed=True, findings=findings)])
+
+    monkeypatch.setattr(run, "write_review", write)
+    monkeypatch.setattr(Attest, "evaluate", evaluate)
+    github = FakeGitHub()
+    assert action_main(_settings(tmp_path, "pull_request", REQUESTED), github) == 0
+    ((comment,),) = github.line_comments
+    assert comment["body"] == supported
+    assert _outputs(tmp_path)["dropped"] == "2"
+    assert _outputs(tmp_path)["kept"] == "1"
+    for output in (github.reviews[0][2], (tmp_path / "summary").read_text()):
+        assert "breaks checkout" not in output
+        assert "total = 9000" not in output
+
+
+@pytest.mark.parametrize("requested", [True, False])
+@pytest.mark.parametrize("error", [RuntimeError, lambda text: GitHubError(403, text)])
+def test_internal_errors_stay_private(tmp_path, monkeypatch, capsys, requested, error):
+    detail = "sensitive diagnostic"
+
+    def fail(*args, **kwargs):
+        raise error(detail)
+
+    monkeypatch.setattr(Attest, "review", fail)
+    github = FakeGitHub()
+    event = REQUESTED if requested else {"action": "opened", "pull_request": {"number": 7}}
+    settings = _settings(tmp_path, "pull_request", event, fail_on_error=True)
+    assert action_main(settings, github) == 1
+    assert bool(github.comments) is requested
+    assert not github.reviews
+    assert _outputs(tmp_path) == {"reviewed": "false"}
+    assert detail not in str(github.comments) + str(capsys.readouterr())
+
+
+def test_notification_failures_do_not_log_exceptions(tmp_path, monkeypatch, capsys):
+    def fail(*args, **kwargs):
+        raise RuntimeError("sensitive notification diagnostic")
+
+    github = FakeGitHub()
+    monkeypatch.setattr(github, "post_comment", fail)
+    assert action_main(_settings(tmp_path, "pull_request", REQUESTED, api_key=""), github) == 0
+    assert "sensitive notification diagnostic" not in str(capsys.readouterr())
+    assert _outputs(tmp_path) == {"reviewed": "false"}
+
+
+@pytest.mark.parametrize("exclude", ["old/", "new/", "unrelated/"])
+def test_rename_checks_both_paths_before_sending_evidence(tmp_path, monkeypatch, exclude):
+    github = GitHub("t", "o/r")
+    pages = {
+        "/repos/o/r/pulls/7": {"base": {"sha": "base"}, "head": {"sha": "head"}},
+        "/repos/o/r/pulls/7/files?per_page=100&page=1": [
+            {
+                "filename": "new/cart.py",
+                "previous_filename": "old/cart.py",
+                "status": "renamed",
+                "patch": "@@ -1 +1 @@\n-sensitive-fixture\n+one",
+            },
+            {"filename": "public.py", "patch": PATCH},
+        ],
+        "/repos/o/r/pulls/7/commits?per_page=100&page=1": [],
+        "/repos/o/r/contents/REVIEW.md?ref=base": None,
+        "/repos/o/r/contents/.attestignore?ref=base": exclude,
+    }
+    monkeypatch.setattr(github, "request", lambda method, path, **kw: pages[path])
+    monkeypatch.setattr(github, "post_review", lambda *args: "")
+    seen = []
+    run = importlib.import_module("attest.code_review.review.run")
+
+    def write(pr, **kwargs):
+        seen.append(pr.diffs)
+        return []
+
+    monkeypatch.setattr(run, "write_review", write)
+    assert action_main(_settings(tmp_path, "pull_request", REQUESTED), github) == 0
+    (diffs,) = seen
+    assert PATCH in diffs["public.py"]
+    if exclude == "unrelated/":
+        assert diffs["new/cart.py"].startswith("--- a/old/cart.py\n+++ b/new/cart.py\n")
+        assert "sensitive-fixture" in diffs["new/cart.py"]
+    else:
+        assert "sensitive-fixture" not in repr(diffs)
+        assert "excluded" in diffs["new/cart.py"]
+        assert "1 file(s) matched" in (tmp_path / "summary").read_text()
