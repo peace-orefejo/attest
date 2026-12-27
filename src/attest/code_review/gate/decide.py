@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ...checks.claim_findings import is_unchecked
+from ...checks.claim_findings import is_unchecked, unchecked
 from ...disposition_rules import is_unjudged
 from ...results import CheckResult, Finding, Report, Severity
 from ..guidelines import GUIDELINES_CHECK
@@ -49,6 +49,9 @@ def _faithfulness_reasons(report: Report, mode: GateMode) -> list[Finding]:
     result = report.by("faithfulness")
     if result is None:
         return []
+    # An empty extraction reports 0/0 with a nominal score of 1.0.
+    if mode == "strict" and not result.findings and result.metadata.get("claims_total") == 0:
+        return [unchecked("review output", "No claims were extracted to verify.")]
     dropping = DROPPING_VERDICTS[mode]
     return [f for f in result.findings if f.verdict in dropping or is_unchecked(f)]
 
