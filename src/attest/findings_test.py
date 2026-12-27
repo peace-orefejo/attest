@@ -64,7 +64,11 @@ def test_split_diff_ignores_preamble_and_refuses_a_hunk_with_no_file():
 
 
 def _report(*verdicts):
-    severity = {"supported": Severity.PASS, "unsupported": Severity.FAIL}
+    severity = {
+        "supported": Severity.PASS,
+        "unsupported": Severity.FAIL,
+        "unverifiable": Severity.WARN,
+    }
     return Report(
         results=[
             CheckResult(
@@ -155,3 +159,86 @@ def test_check_findings_rejects_bad_input_before_any_model_call(
     monkeypatch.setattr(Attest, "review", fail)
     with pytest.raises((ValueError, TypeError), match=error):
         check_findings(diff, findings, answers=answers, key="sk-ant-test-key")
+
+
+def test_strict_for_both_findings_and_answers(monkeypatch):
+    def uncertain(self, run, **kwargs):
+        return _report("supported", "unverifiable")
+
+    monkeypatch.setattr(Attest, "evaluate", uncertain)
+    results = check_findings(
+        CART,
+        ["The removed guard breaks every client."],
+        answers={"Does it affect all clients?": "Yes."},
+        attest=Attest(key="sk-ant-test-key"),
+    )
+    assert len(results) == 2
+    for result in results:
+        assert not result.keep
+        assert result.reasons == ["unverifiable: claim 1"]
+
+
+QUOTED = (
+    'diff --git "a/caf\\303\\251.py" "b/caf\\303\\251.py"\n'
+    '--- "a/caf\\303\\251.py"\n'
+    '+++ "b/caf\\303\\251.py"\n'
+    "@@ -1 +1 @@\n"
+    "-old\n+fixture_only_value\n"
+)
+
+
+def test_git_octal_escapes_are_utf8_bytes():
+    assert split_diff(QUOTED) == {"café.py": QUOTED}
+    quoted_binary = QUOTED.splitlines(keepends=True)[0] + "Binary files differ\n"
+    assert split_diff(quoted_binary) == {"café.py": quoted_binary}
+    escaped = r'--- "a/a\"b\tc"' + "\n" + r'+++ "b/a\"b\tc"' + "\n@@ -1 +1 @@\n-a\n+b\n"
+    assert split_diff(escaped) == {'a"b\tc': escaped}
+
+
+@pytest.mark.parametrize("path", [r'"b/bad\q.py"', r'"b/bad\377.py"', '"b/unclosed'])
+def test_bad_git_quoting_is_rejected_before_review(path, graded):
+    with pytest.raises(ValueError):
+        check_findings(
+            f"--- /dev/null\n+++ {path}\n@@ -0,0 +1 @@\n+value\n",
+            ["check"],
+            attest=Attest(key="sk-ant-test-key"),
+        )
+    assert not graded
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        QUOTED,
+        QUOTED.replace('+++ "b/caf\\303\\251.py"', "+++ b/public.py"),
+        'diff --git "a/caf\\303\\251.py" b/public.py\n'
+        'rename from "caf\\303\\251.py"\nrename to public.py\n'
+        '--- "a/caf\\303\\251.py"\n+++ b/public.py\n@@ -1 +1 @@\n-old\n+fixture_only_value\n',
+        {"public.py": QUOTED},
+    ],
+)
+def test_quoted_exclusions_are_applied_before_evaluation(change, graded):
+    result = check_findings(
+        change, ["check"], attest=Attest(key="sk-ant-test-key", exclude=["café.py"])
+    )
+    assert not result[0].keep
+    assert not graded
+
+
+def test_mixed_diff_retains_only_allowed_evidence(graded):
+    check_findings(
+        QUOTED + README,
+        ["The README changed."],
+        attest=Attest(key="sk-ant-test-key", exclude=["café.py"]),
+    )
+    (run,) = graded
+    assert "fixture_only_value" not in run.evidence()
+    assert "+new" in run.evidence()
+
+
+@pytest.mark.parametrize("suffix", ["", "@@ -8 +8 @@\n-old\n+new\n"])
+def test_hunk_content_at_a_boundary_stays_with_its_file(suffix):
+    sql = "--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n--- old comment\n+++ new comment\n" + suffix
+    assert split_diff(sql) == {"q.sql": sql}
+    plain = "--- a/y\n+++ b/y\n@@ -0,0 +1 @@\n+hello\n"
+    assert split_diff(sql + plain) == {"q.sql": sql, "y": plain}

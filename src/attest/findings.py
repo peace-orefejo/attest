@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from io import StringIO
 
 from pydantic import BaseModel, Field
 
@@ -11,11 +13,13 @@ from .api import Attest
 from .code_review import PullRequest, ReviewOutput
 from .code_review.guidelines import GuidelinesInput
 from .code_review.review import OutputDecision
+from .exclusions import Exclusions
 from .providers import DEFAULT_PROVIDER
 from .results import Finding
 
 _GIT_HEADER = "diff --git "
-_QUOTED_PATH = re.compile(r'^"(.*)"$')
+_QUOTED_PATH = re.compile(r'"(?:[^"\\]|\\(?:[abfnrtv"\\]|[0-3][0-7]{2}))*"')
+_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 
 
 class CheckedFinding(BaseModel):
@@ -49,8 +53,8 @@ def check_findings(
     reviewer's comments; `answers` maps each question asked about the change to the reviewer's
     answer. Returns one `CheckedFinding` per finding, then one per answer, in order.
 
-    Findings are kept unless the diff contradicts them. Answers are held to a stricter bar: kept
-    only when the diff clearly backs them. Pass `guidelines` (your review rules, as markdown text
+    Both findings and answers use strict mode. Contradictions, unverifiable claims and
+    unchecked claims drop the output. Pass `guidelines` (your review rules, as markdown text
     or a path) to also drop anything that breaks them. Pass an `Attest` to choose every other
     setting; otherwise one is built from `provider`, `model` and `key` (or the usual environment
     variable). Needs a model key, like every check that calls a model.
@@ -69,9 +73,12 @@ def check_findings(
         for question, answer in answers.items()
     ]
     judge = attest or Attest(key, provider=provider, model=model)
+    if judge.exclusions.active:
+        diffs = _respect_aliases(diffs, judge.exclusions)
     result = judge.review(
         PullRequest(diffs=diffs, changed_files=list(diffs)),
         outputs,
+        modes={"issue": "strict", "canvas_answer": "strict"},
         guidelines=guidelines,
         follow_guidelines=guidelines is not None,
     )
@@ -84,79 +91,115 @@ def split_diff(text: str) -> dict[str, str]:
     Raises ValueError when no file header names a path, since then the findings can't be
     matched to files.
     """
-    chunks: list[list[str]] = []
-    lines = text.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if not chunks or _starts_file(lines, index, chunks[-1]):
-            chunks.append([])
-        chunks[-1].append(line)
     diffs: dict[str, str] = {}
-    for chunk in chunks:
-        if not "".join(chunk).strip():
+    for chunk in _chunks(text):
+        names = _header_names(chunk)
+        if not names:
+            if any(line.startswith(("@@", _GIT_HEADER)) for line in chunk):
+                raise ValueError(
+                    "Could not find a file name in the diff. Pass the full `git diff` output "
+                    "or a {path: diff} mapping."
+                )
             continue
-        path = _chunk_path(chunk)
-        if path is None and not any(line.startswith("@@") for line in chunk):
-            continue
-        if path is None:
-            raise ValueError(
-                "Could not find a file name in the diff. Pass the full `git diff` output "
-                "(with its `diff --git` or `---`/`+++` lines), or a {path: diff} mapping."
-            )
+        path = names[0]
         diffs[path] = diffs.get(path, "") + "".join(chunk)
     return diffs
 
 
-def _starts_file(lines: list[str], index: int, current: list[str]) -> bool:
-    line = lines[index]
-    if line.startswith(_GIT_HEADER):
-        return True
-    if not (line.startswith("--- ") and index + 1 < len(lines)):
-        return False
-    if not lines[index + 1].startswith("+++ "):
-        return False
-    if index + 2 < len(lines) and not lines[index + 2].startswith("@@"):
-        return False
-    # A `---`/`+++` pair right after its own `diff --git` header belongs to that file.
-    return not any(prior.startswith(_GIT_HEADER) for prior in current) or any(
-        prior.startswith("@@") for prior in current
-    )
+def _chunks(text: str) -> Iterator[list[str]]:
+    """Only treat ---/+++ as headers outside the line counts of a unified hunk."""
+    lines = list(StringIO(text))
+    current: list[str] = []
+    old = new = 0
+    git_header = False
+    for i, line in enumerate(lines):
+        if line.startswith(_GIT_HEADER):
+            if current:
+                yield current
+            current = []
+            old = new = 0
+            git_header = True
+        elif header := _HUNK.match(line):
+            git_header = False
+            old = int(header[1] or "1")
+            new = int(header[2] or "1")
+        elif old or new:
+            if line[0] in "- ":
+                old = max(0, old - 1)
+            if line[0] in "+ ":
+                new = max(0, new - 1)
+        elif (
+            current
+            and not git_header
+            and line.startswith("--- ")
+            and i + 1 < len(lines)
+            and lines[i + 1].startswith("+++ ")
+        ):
+            yield current
+            current = []
+        current.append(line)
+    if current:
+        yield current
 
 
-def _chunk_path(chunk: list[str]) -> str | None:
-    old = new = git = None
+def _header_names(chunk: list[str]) -> list[str]:
+    """Prefer the new name, retaining the old name for deletion and exclusion checks."""
+    before: list[str] = []
+    after: list[str] = []
     for line in chunk:
-        if line.startswith("+++ ") and new is None:
-            new = _header_path(line[4:])
-        elif line.startswith("--- ") and old is None:
-            old = _header_path(line[4:])
-        elif line.startswith(_GIT_HEADER) and git is None:
-            git = _git_path(line[len(_GIT_HEADER) :])
-        elif line.startswith("@@"):
+        line = line.rstrip("\r\n")
+        if line.startswith("@@"):
             break
-    for path in (new, old, git):
-        if path and path != "/dev/null":
-            return path
-    return None
+        if line.startswith(("+++ ", "--- ")):
+            path = _unquote(line[4:].split("\t", 1)[0])
+            if path and path != "/dev/null":
+                names = after if line.startswith("+++") else before
+                names.append(path[2:] if path.startswith(("a/", "b/")) else path)
+        elif line.startswith(("rename to ", "copy to ")):
+            after.append(_unquote(line.split(" ", 2)[2]))
+        elif line.startswith(("rename from ", "copy from ")):
+            before.append(_unquote(line.split(" ", 2)[2]))
+    if after or before:
+        return after + before
+    # Mode-only and binary changes have no ---/+++ pair or rename metadata.
+    if chunk[0].startswith(_GIT_HEADER):
+        rest = chunk[0][len(_GIT_HEADER) :].rstrip("\r\n")
+        if rest.startswith('"'):
+            first = _QUOTED_PATH.match(rest)
+            if first is None:
+                raise ValueError("Invalid quoted Git file name")
+            second = rest[first.end() :].removeprefix(" ")
+            return [_unquote(second).removeprefix("b/"), _unquote(first[0]).removeprefix("a/")]
+        # Both sides name the same file. A path may itself contain the string " b/".
+        half = len(rest) // 2
+        if rest[half : half + 3] == " b/" and rest[2:half] == rest[half + 3 :]:
+            return [rest[half + 3 :]]
+    return []
 
 
-def _header_path(rest: str) -> str:
-    path = rest.rstrip("\r\n").split("\t", 1)[0].strip()
-    path = _QUOTED_PATH.sub(r"\1", path)
-    return path[2:] if path.startswith(("a/", "b/")) else path
+def _unquote(path: str) -> str:
+    """Git represents non-ASCII bytes as octal escapes. Decode the bytes as UTF-8 once."""
+    if not path.startswith('"'):
+        return path
+    if not _QUOTED_PATH.fullmatch(path):
+        raise ValueError("Invalid quoted Git file name")
+    return codecs.escape_decode(path[1:-1].encode())[0].decode("utf-8")
 
 
-def _git_path(rest: str) -> str | None:
-    rest = rest.rstrip("\r\n")
-    marker = rest.rfind(" b/")
-    if marker == -1:
-        return None
-    return rest[marker + 3 :] or None
+def _respect_aliases(diffs: dict[str, str], exclusions: Exclusions) -> dict[str, str]:
+    """Key a renamed or mapped diff by any excluded alias so review masks it everywhere."""
+    result: dict[str, str] = {}
+    for path, body in diffs.items():
+        aliases = (name for chunk in _chunks(body) for name in _header_names(chunk))
+        target = next((name for name in aliases if exclusions.excludes(name)), path)
+        result[target] = result.get(target, "") + body
+    return result
 
 
 def _checked(decision: OutputDecision) -> CheckedFinding:
     reasons = [_line(finding) for finding in decision.reasons]
     if decision.keep:
-        reason = decision.summary or "Nothing in the diff contradicts it."
+        reason = decision.summary or "Passed strict review."
     elif reasons:
         extra = len(reasons) - 1
         reason = reasons[0] + (f" (and {extra} more)" if extra else "")
