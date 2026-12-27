@@ -187,13 +187,15 @@ for case_id, counts in runs.items():
     print(case_id, counts, "without this run", remaining[majority], sum(remaining.values()))
 ```
 
-The [case schema](https://github.com/peace-orefejo/attest/blob/9a4cc119934992e1fd09a3cb3055560a121a1b1f/benchmarks/runners/bench_cases.py) defines each check’s `expected` fields. The [benchmark guide](https://github.com/peace-orefejo/attest/blob/9a4cc119934992e1fd09a3cb3055560a121a1b1f/benchmarks/README.md) describes loading and scoring.
+The [case schema](https://github.com/peace-orefejo/attest/blob/9a4cc119934992e1fd09a3cb3055560a121a1b1f/benchmarks/runners/bench_cases.py) defines each check’s `expected` fields. The [benchmark guide for this release](https://github.com/peace-orefejo/attest/blob/9a4cc119934992e1fd09a3cb3055560a121a1b1f/benchmarks/README.md) describes loading and scoring.
 
 ## Annotation and validation status
 
 The authors who wrote or converted the cases proposed the labels and recorded their reasoning in `notes`. All 64 rows carry `label_status="draft"`. There are no confirmed labels or published inter-annotator agreement estimates in this release.
 
 The [draft guidelines](https://github.com/peace-orefejo/attest/blob/9a4cc119934992e1fd09a3cb3055560a121a1b1f/benchmarks/annotations/guidelines.md) call for two independent human judgments, agreement by check and label type before adjudication, then a record of disputed decisions. Open questions include rounding, conflicting evidence, missing tool outputs, following an injection only in the final answer, and requests near a role boundary.
+
+Follow the [independent review instructions](https://github.com/peace-orefejo/attest/blob/main/benchmarks/README.md#independent-review-with-masked-case-ids) to create a separate, shuffled packet for each annotator. The packets hide the original case IDs and omit the proposed labels. Only the coordinator keeps the mapping key.
 
 ## Limitations and responsible use
 
