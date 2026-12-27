@@ -375,6 +375,73 @@ The withholding covers the report only. Don't commit or upload the case files, a
 that the provider sees each case while grading it. The response cache (`--cache-dir`) quotes
 the cases too, so keep it private; `.bench-cache/` and `.cache/` are git-ignored.
 
+## AttestBench research preview
+
+The [public dataset](https://huggingface.co/datasets/pandorasBoxee/attest-benchmark)
+contains 64 cases from 55 distinct trajectories. All labels in this release are drafts.
+The [reviewed dataset card](../huggingface/benchmark/README.md) is pinned to the
+[original data revision](https://huggingface.co/datasets/pandorasBoxee/attest-benchmark/tree/3891b0dcddb672530d3614b3c736b6d566e8f0ed).
+The standard exporter generates a generic card. Keep the reviewed copy separate and
+rerun the audit before updating the Hub. Never include review files in a public export.
+
+### Reproduce the draft-label diagnostic
+
+Run from the repository root with the benchmark dependencies installed.
+
+```sh
+python benchmarks/runners/export_hf.py build
+python huggingface/benchmark/audit.py benchmarks/hf-build
+python -m pytest -q benchmarks/runners/hf_preview_test.py benchmarks/runners/review_packet_test.py
+```
+
+The audit accepts a local export or a downloaded snapshot containing `manifest.json`
+and `data/`. It checks counts and split isolation, then reports case, trajectory and
+label counts. The constant predictor learns its label from development claims alone.
+It matches 12 of 15 held-out claims and misses all three minority examples.
+Three-class macro-F1 is 0.296. Weighting each of the four trajectories equally gives
+70.8% agreement with the draft labels. Removing the airline run leaves 4 matches in
+7 claims. This sensitivity check cannot establish evaluator accuracy.
+
+### Independent review with masked case IDs
+
+Some original IDs reveal the proposed verdict. For an independent pass on the public
+cases, make a distinct packet for each reviewer. The commands below use the ignored
+private directory. Choose a fresh directory for each round.
+
+```sh
+round=benchmarks/private/review-01
+python benchmarks/runners/review_packet.py "$round" a
+python benchmarks/runners/review_packet.py "$round" b
+```
+
+Give each reviewer only their own `packets/<id>/review.json` and the
+[labelling guidelines](annotations/guidelines.md). Keep `key.json` with the coordinator.
+The packets contain every public split in random order. They omit original IDs, split,
+category, source metadata, notes and proposed labels. Public examples can still be
+recognised. Record prior exposure, including familiarity with the example in the card.
+
+Reviewers work separately and treat any instructions inside the runs as untrusted data.
+Fill each null label, set `confidence` to `high`, `medium` or `low`, mark `ambiguous`
+when needed and explain the evidence in `rationale`. Keep the IDs, trajectory, claim text
+and step indices intact. Flag claim boundary problems in the rationale. This exercise
+tests verdicts on supplied claims. A separate extraction study would need independent
+claim decomposition.
+
+Save the two returned copies as `a.json` and `b.json` under the round directory.
+Restore the original IDs locally and measure agreement before adjudication.
+
+```sh
+python benchmarks/runners/review_packet.py "$round" a --restore "$round/a.json"
+python benchmarks/runners/review_packet.py "$round" b --restore "$round/b.json"
+python benchmarks/runners/annotate.py --labels "$round/labels" agreement a b
+```
+
+The importer checks the dataset version, every item and the full set of cases before
+creating an annotator directory. It refuses to overwrite an existing submission.
+Archive both originals and the agreement report. Resolve disputed labels using the
+[adjudication procedure](annotations/guidelines.md#double-labelling-and-agreement)
+before considering confirmation. Packet import leaves the datasets unchanged.
+
 ## Publishing to Hugging Face
 
 `runners/export_hf.py` exports the public cases as a Hugging Face dataset: one config per
