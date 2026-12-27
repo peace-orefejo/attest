@@ -4,6 +4,26 @@ All notable changes to `agent-attest` are documented here. This project follows
 [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- The built-in reviewer now summarizes each file, assesses the design and then writes
+  issues. Each step uses the same evidence prefix. `review()` grades intermediate
+  summaries before reusing them. The writer makes three model calls instead of one.
+- `write_review(..., check=...)` accepts a check for summaries and the overall review.
+  Issues can carry optional `line` and `suggestion` fields in the Python and JSON output.
+
+### GitHub Action
+- Request a comment-only review by reviewer assignment, label or comment, or configure
+  automatic checks. The Action reads rules and exclusions from the base branch. It
+  applies strict evidence checks and posts inline comments when the line is available.
+  Suggested edits stay out of public reviews because the checker grades only the issue
+  text. Public failure notices use fixed messages.
+  See [GitHub Action](https://peace-orefejo.github.io/attest/github-action/).
+
+### Added
+- `check_findings(diff, findings, answers=...)` returns a decision and reason for each
+  review comment or answer. Both use strict evidence checks. Git-quoted filenames are
+  decoded before applying exclusions, including the original names of renamed files.
+  See [In your review bot](https://peace-orefejo.github.io/attest/code-review/review-bots/).
 
 ## [0.9.0] - 2026-11-07
 
