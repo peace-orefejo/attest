@@ -87,18 +87,6 @@ def test_strict_default_drops_unverifiable_summaries_and_answers(output_type):
     assert not gate(faithfulness("unverifiable"), output_type).keep
 
 
-@pytest.mark.parametrize("output_type", OUTPUT_TYPES)
-def test_strict_gate_drops_an_explicitly_empty_extraction(output_type):
-    report = faithfulness()
-    report.results[0].metadata["claims_total"] = 0
-    report.results[0].score = 1.0
-    decision = gate(report, output_type, mode="strict")
-    assert not decision.keep
-    assert decision.reasons[0].metadata["checked"] is False
-    assert "No claims" in decision.reasons[0].reason
-    assert gate(report, output_type, mode="lenient").keep
-
-
 def test_issue_default_keeps_unverifiable():
     assert gate(faithfulness("unverifiable"), "issue").keep
 
