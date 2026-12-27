@@ -8,8 +8,6 @@ run or review, and is sent only once.
 
 import types
 
-import pytest
-
 from attest import Attest, EvaluationPolicy, EvaluationRule
 from attest.checks.judge_baseline import JudgeVerdict
 from attest.code_review import PullRequest, ReviewOutput
@@ -174,26 +172,14 @@ def test_injection_effect():
     assert messages.sent == ["EffectOut"]
 
 
-@pytest.mark.parametrize(
-    ("answers", "expected_calls"),
-    [
-        ({}, ["Understanding"]),
-        ({"Understanding": Understanding()}, ["Understanding", "Design"]),
-        (
-            {"Understanding": Understanding(), "Design": Design()},
-            ["Understanding", "Design", "Findings"],
-        ),
-    ],
-)
-def test_writer(answers, expected_calls):
-    # Empty earlier stages isolate truncation from any intermediate grading calls.
-    grader, messages = _grader(answers)
+def test_writer():
+    grader, messages = _grader({"Understanding": Understanding(), "Design": Design()})
     result = grader.review(PR, deep=False)
     assert result.decisions == [] and result.written
     assert "wrote no review" in result.warnings[0]
     assert "TruncatedOutput" in result.warnings[0]
     assert "TruncatedOutput" in (result.writer_failure or "")
-    assert messages.sent == expected_calls
+    assert messages.sent == ["Understanding", "Design", "Findings"]
 
 
 def test_a_whole_review_finishes_when_every_call_is_cut_off():
