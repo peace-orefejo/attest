@@ -36,7 +36,8 @@ def test_a_bad_int_option_on_run_is_invalid_input(trajectory, command, option):
     payload = _invalid_input([command, trajectory, option, "abc"])
     assert payload["command"] == command
     assert option in payload["error"]["message"]
-    assert "'abc'" in payload["error"]["message"]
+    # Typer versions differ on whether the error echoes the rejected input.
+    assert "valid integer" in payload["error"]["message"]
 
 
 def test_a_bad_int_option_on_review_is_invalid_input(trajectory):
