@@ -117,7 +117,9 @@ def test_code_review_never_sends_excluded_content(written):
     )
     _assert_never_sent(recorder)
     assert {"ClaimsOut", "_BatchOut", "ViolationsOut", "ConfirmOut"} <= set(recorder.models)
-    assert ("WrittenReview" in recorder.models) is written
+    stages = ["Understanding", "Design", "Findings"]
+    assert [name for name in recorder.models if name in stages] == (stages if written else [])
+    assert result.writer_failure is None
     assert result.excluded_files == ["secrets/prod.env", "certs/key.pem"]
     assert MARKER not in result.model_dump_json()
 
