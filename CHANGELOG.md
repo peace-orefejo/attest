@@ -4,29 +4,20 @@ All notable changes to `agent-attest` are documented here. This project follows
 [Keep a Changelog](https://keepachangelog.com/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
-
 ### Changed
-- attest's own reviewer (`write_review`, and `review()` / `attest review` with no outputs) now
-  works in three fixed steps: it understands each file, reasons through the design, then finds
-  the problems, each step building on the last. `review()` checks the summaries and overview
-  before the next step uses them, and reuses those checks when gating. The overview now covers
-  how well the approach holds up. It makes three model calls instead of one, sharing a cached
-  prefix. Prompts version 2026.11.09.
+- The built-in reviewer now summarizes each file, assesses the design and then writes
+  issues. Each step uses the same evidence prefix. `review()` grades intermediate
+  summaries before reusing them. The writer makes three model calls instead of one.
+- `write_review(..., check=...)` accepts a check for summaries and the overall review.
+  Issues can carry optional `line` and `suggestion` fields in the Python and JSON output.
 
-### Added
-- Issues can carry `line` (in the new version of the file) and `suggestion` (the corrected
-  line), on `ReviewOutput` and `OutputDecision`. attest's reviewer fills them, keeping a line
-  only when it is in the diff. Both are optional, so existing outputs and JSON are unchanged.
-- The GitHub Action posts each issue on its line, with a one-click suggestion for one-line
-  fixes, and falls back to listing them in the review if GitHub refuses a line.
-- `write_review(..., check=...)`: a check run on each summary and the overview before the next
-  step builds on it.
-- A GitHub Action (`uses: peace-orefejo/attest@...`) that reviews pull requests when asked: when
-  your bot account is requested as a reviewer, when someone with write access comments
-  `/attest`, when the `attest` label is added, or on every update. It writes the review,
-  checks each comment against the diff, and posts one comment-only review with only what held
-  up. It never runs the pull request's code, and reads `REVIEW.md` and `.attestignore` from the
-  base branch. See [GitHub Action](https://peace-orefejo.github.io/attest/github-action/).
+### GitHub Action
+- Request a comment-only review by reviewer assignment, label or comment, or configure
+  automatic checks. The Action reads rules and exclusions from the base branch. It
+  applies strict evidence checks and posts inline comments when the line is available.
+  Suggested edits stay out of public reviews because the checker grades only the issue
+  text. Public failure notices use fixed messages.
+  See [GitHub Action](https://peace-orefejo.github.io/attest/github-action/).
 
 ## [0.9.0] - 2026-11-07
 
