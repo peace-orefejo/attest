@@ -42,7 +42,7 @@
           "type": "object"
         },
         "prompt_version": {
-          "default": "2026.10.31",
+          "default": "2026.11.09",
           "title": "Prompt Version",
           "type": "string"
         }
