@@ -8,6 +8,8 @@ run or review, and is sent only once.
 
 import types
 
+import pytest
+
 from attest import Attest, EvaluationPolicy, EvaluationRule
 from attest.checks.judge_baseline import JudgeVerdict
 from attest.code_review import PullRequest, ReviewOutput
@@ -17,6 +19,7 @@ from attest.code_review.guidelines.violations import Violation, ViolationsOut
 from attest.code_review.injection.bounded import CharBudget
 from attest.code_review.injection.confirm import confirm
 from attest.code_review.injection.effect import ask_effect
+from attest.code_review.writer.models import Design, Understanding
 from attest.llm import using
 from attest.llm.anthropic_client import AnthropicClient
 from attest.trajectory import Step, ToolCall, Trajectory
@@ -171,14 +174,26 @@ def test_injection_effect():
     assert messages.sent == ["EffectOut"]
 
 
-def test_writer():
-    grader, messages = _grader()
+@pytest.mark.parametrize(
+    ("answers", "expected_calls"),
+    [
+        ({}, ["Understanding"]),
+        ({"Understanding": Understanding()}, ["Understanding", "Design"]),
+        (
+            {"Understanding": Understanding(), "Design": Design()},
+            ["Understanding", "Design", "Findings"],
+        ),
+    ],
+)
+def test_writer(answers, expected_calls):
+    # Empty earlier stages isolate truncation from any intermediate grading calls.
+    grader, messages = _grader(answers)
     result = grader.review(PR, deep=False)
     assert result.decisions == [] and result.written
     assert "wrote no review" in result.warnings[0]
     assert "TruncatedOutput" in result.warnings[0]
     assert "TruncatedOutput" in (result.writer_failure or "")
-    assert messages.sent == ["WrittenReview"]
+    assert messages.sent == expected_calls
 
 
 def test_a_whole_review_finishes_when_every_call_is_cut_off():
