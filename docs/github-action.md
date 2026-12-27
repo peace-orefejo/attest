@@ -5,9 +5,10 @@ description: "Add attest to a repository as a reviewer: request it like a teamma
 
 # GitHub Action
 
-Add attest to a repository and it reviews pull requests when asked. It writes a review, checks
-every comment against the diff, and posts only the ones that hold up. Comments the diff doesn't
-back up are never posted.
+Add attest to a repository and it reviews pull requests when asked. The Action uses the
+strict gate for issues as well as summaries. If the checker marks any claim as contradicted,
+unverifiable or unchecked, it withholds the entire comment. It also withholds comments
+when no claims were extracted. A kept comment still needs human review.
 
 There are three ways to ask, and you can turn on any of them:
 
@@ -107,23 +108,26 @@ bot, which completes the request.
 One comment-only review. It never approves or requests changes.
 
 - An overview of the change: what it does and how well the approach holds up.
-- Each issue that held up as a comment on its line, with a one-click suggestion when the fix
-  is one line. Issues no single line shows are listed in the review instead.
+- Each accepted issue appears on its line when possible. Other issues appear in the review
+  body. The Action omits generated replacement code because the checker grades only the
+  explanation.
 - A collapsed file-by-file summary.
 - **Check by hand**: text in the pull request that looks aimed at AI reviewers, files GitHub
   sent no diff for (binary or too large), and files left out by `.attestignore`.
 - A footer with how many comments attest wrote, how many didn't hold up, and the commit it
   reviewed.
 
-If someone asked for the review and it couldn't be written, for example because the key is
-missing, attest posts a short note saying so. A review that ran automatically only logs it.
+When a requested review fails, attest posts a short status message. Automatic reviews
+report failures only in the workflow log. The Action uses fixed failure messages in both
+places to keep exception text and model diagnostics private.
 
 ## Your rules and exclusions
 
 - **Review rules:** put them in `REVIEW.md` at the repository root, or point the `guidelines`
   input at another file. See [review guidelines](code-review/guidelines.md). Without one,
   attest's general standard applies.
-- **Exclusions:** files matching `.attestignore` are never sent to the model. See
+- **Exclusions:** attest withholds a patch if either the original or the new file path matches
+  `.attestignore`. See
   [leaving files out](code-review/index.md#leaving-files-out).
 
 Both are read from the pull request's **base branch**, so a pull request can't change the
