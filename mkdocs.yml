@@ -114,10 +114,12 @@ nav:
       - Policies: checks/policies.md
   - Code review mode:
       - Overview: code-review/index.md
+      - In your review bot: code-review/review-bots.md
       - Review guidelines: code-review/guidelines.md
       - Writing the review: code-review/writing.md
       - Outputs and decisions: code-review/outputs.md
       - Injection in diffs: code-review/injection.md
+  - GitHub Action: github-action.md
   - Command line: cli.md
   - JSON output: json-output.md
   - Models and providers: providers.md

@@ -13,26 +13,115 @@ permissions:
 
 jobs:
   auto-merge:
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'peace-orefejo/attest'
+    if: >-
+      github.repository == 'peace-orefejo/attest' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-latest
+    env:
+      PR_URL: ${{ github.event.pull_request.html_url }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - name: Read the update's metadata
         id: meta
-        uses: dependabot/fetch-metadata@v2
+        uses: dependabot/fetch-metadata@v3
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Auto-merge patch and minor updates once CI passes
-        if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
-        run: gh pr merge --auto --merge "$PR_URL"
+      # Grouped uv security updates can omit update-type for every package.
+      # Never check out or execute PR code in this write-enabled workflow.
+      - name: Verify unclassified uv security updates against the lockfiles
+        id: lock
+        if: >-
+          (steps.meta.outputs.update-type == '' || steps.meta.outputs.update-type == 'null') &&
+          steps.meta.outputs.package-ecosystem == 'uv' &&
+          steps.meta.outputs.dependency-group == 'python-security-updates'
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+        shell: python
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          import tomllib
+
+          def api(path, accept="application/vnd.github+json"):
+              return subprocess.check_output([
+                  "gh", "api", "-H", f"Accept: {accept}",
+                  f"repos/{os.environ['GITHUB_REPOSITORY']}/{path}",
+              ])
+
+          def lock(ref):
+              data = api(f"contents/uv.lock?ref={ref}", "application/vnd.github.raw+json")
+              return tomllib.loads(data.decode())
+
+          def eligible():
+              base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+              diff = json.loads(api(f"compare/{base}...{head}"))
+              if [(f["filename"], f["status"]) for f in diff["files"]] != [("uv.lock", "modified")]:
+                  return False
+
+              old, new = lock(diff["merge_base_commit"]["sha"]), lock(head)
+              before, after = old.pop("package"), new.pop("package")
+              if old != new or len(before) != len(after):
+                  return False
+
+              changed = set()
+              for a, b in zip(before, after):
+                  if a == b:
+                      continue
+                  # Allow only version and distribution changes for existing PyPI packages.
+                  if a.get("source") != {"registry": "https://pypi.org/simple"}:
+                      return False
+                  versions = []
+                  for package in (a, b):
+                      version = package.pop("version", "")
+                      if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                          return False
+                      versions.append(tuple(map(int, version.split("."))))
+                      package.pop("wheels", None)
+                      package.pop("sdist", None)
+                  previous, current = versions
+                  if a != b or current <= previous or current[0] != previous[0]:
+                      return False
+                  changed.add(a["name"])
+              return bool(changed) and changed == set(map(str.strip, os.environ["NAMES"].split(",")))
+
+          if eligible():
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("verified=true", file=out)
+
+      - name: Auto-merge patch and minor updates once CI passes
+        id: merge
+        if: >-
+          steps.meta.outputs.update-type == 'version-update:semver-patch' ||
+          steps.meta.outputs.update-type == 'version-update:semver-minor' ||
+          steps.lock.outputs.verified == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr merge --auto --merge --match-head-commit "$HEAD_SHA" "$PR_URL"
+          echo "Requested auto-merge for a patch or minor update, subject to required checks." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Explain why this PR needs manual review
+        if: steps.merge.outcome == 'skipped'
+        env:
+          UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+        run: |
+          reason="The update could not be verified as a patch or minor release."
+          if [[ "$UPDATE_TYPE" == version-update:semver-major ]]; then
+            reason="This update includes a major release."
+          fi
+          echo "::notice::Manual review required. $reason"
+          echo "Manual review required. $reason" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Ask for a review of major updates
         if: steps.meta.outputs.update-type == 'version-update:semver-major' && github.event.action == 'opened'
         run: |
           gh pr comment "$PR_URL" --body "This is a major version update, so it isn't merged automatically. Check the release notes for breaking changes before merging."
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -17,6 +17,7 @@ from attest.code_review.guidelines.violations import Violation, ViolationsOut
 from attest.code_review.injection.bounded import CharBudget
 from attest.code_review.injection.confirm import confirm
 from attest.code_review.injection.effect import ask_effect
+from attest.code_review.writer.models import Design, Understanding
 from attest.llm import using
 from attest.llm.anthropic_client import AnthropicClient
 from attest.trajectory import Step, ToolCall, Trajectory
@@ -172,13 +173,13 @@ def test_injection_effect():
 
 
 def test_writer():
-    grader, messages = _grader()
+    grader, messages = _grader({"Understanding": Understanding(), "Design": Design()})
     result = grader.review(PR, deep=False)
     assert result.decisions == [] and result.written
     assert "wrote no review" in result.warnings[0]
     assert "TruncatedOutput" in result.warnings[0]
     assert "TruncatedOutput" in (result.writer_failure or "")
-    assert messages.sent == ["WrittenReview"]
+    assert messages.sent == ["Understanding", "Design", "Findings"]
 
 
 def test_a_whole_review_finishes_when_every_call_is_cut_off():
