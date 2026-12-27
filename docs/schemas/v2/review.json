@@ -42,7 +42,7 @@
           "type": "object"
         },
         "prompt_version": {
-          "default": "2026.10.31",
+          "default": "2026.11.09",
           "title": "Prompt Version",
           "type": "string"
         }
@@ -224,6 +224,30 @@
           ],
           "default": null,
           "title": "Question"
+        },
+        "line": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Line"
+        },
+        "suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suggestion"
         },
         "paths": {
           "items": {
