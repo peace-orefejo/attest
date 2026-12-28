@@ -48,10 +48,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openai = ["openai>=1.40"]
+openai = ["openai>=3.76.1"]
 gemini = ["instructor[google-genai]>=1.15.3"]
 all = [
-    "openai>=1.40",
+    "openai>=3.76.1",
     "instructor[google-genai]>=1.15.3",
     "defusedxml>=0.7.1",
     "pillow>=11.0",
