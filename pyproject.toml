@@ -55,14 +55,14 @@ all = [
     "instructor[google-genai]>=1.15.3",
     "defusedxml>=0.7.1",
     "pillow>=11.0",
-    "pypdf>=5.0",
+    "pypdf>=7.4.2",
     "pytesseract>=0.3.13",
     "zxing-cpp>=3.2.2",
 ]
 files = [
     "defusedxml>=0.7.1",
     "pillow>=11.0",
-    "pypdf>=5.0",
+    "pypdf>=7.4.2",
     "pytesseract>=0.3.13",
     "zxing-cpp>=3.2.2",
 ]
@@ -84,7 +84,7 @@ dev = [
     "instructor[google-genai]>=1.15.3",
     "defusedxml>=0.7.1",
     "pillow>=11.0",
-    "pypdf>=5.0",
+    "pypdf>=7.4.2",
     "pytesseract>=0.3.13",
     "zxing-cpp>=3.2.2",
     "types-pyyaml>=6.0.12.20261223",
